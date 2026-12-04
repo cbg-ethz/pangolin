@@ -30,8 +30,8 @@ ref_bwa_index:
     mem: 65536
 lofreq:
     consensus: false
-    time: 1000
-    mem: 8000
+    time: 600
+    mem: 10000
 snv:
     consensus: false
     localscratch: $TMPDIR
