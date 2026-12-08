@@ -7,7 +7,7 @@ general:
     snv_caller: "lofreq"
     temp_prefix: /cluster/scratch/bs-pangolin/pangolin/temp_n2
 input:
-    datadir: "/cluster/project/pangolin/processes/influenza/vpipe_input"
+    datadir: "/cluster/project/pangolin/processes/influenza/IA_N2/vpipe_input"
     samples_file: "/cluster/project/pangolin/processes/influenza/IA_N2/working/samples.recent.tsv"
     read_length: 251
     protocols_file: "/cluster/project/pangolin/processes/influenza/pangolin/working_vpipe/references/primers/IA_N2/primers.yaml"
@@ -30,8 +30,8 @@ ref_bwa_index:
     mem: 65536
 lofreq:
     consensus: false
-    time: 1000
-    mem: 8000
+    time: 600
+    mem: 10000
 snv:
     consensus: false
     localscratch: $TMPDIR

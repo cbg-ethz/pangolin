@@ -75,243 +75,100 @@ fi
 case "$1" in
         rsync)
                 # rsync daemon : see ${SSH_ORIGINAL_COMMAND}
-                rsync --server --daemon .
+                rsync --server --daemon --config "${clusterdir_old}/${clusterdir}/${sourcefiles_location}/config/rsyncd.conf" .
         ;;
         logrotate)
                 # rotate logs
                 ~/log/rotate
         ;;
         addsamples)
-                # ---- Core paths and defaults ----------------------------------------
-                shared_workdir="${clusterdir_old}/${clusterdir}/${working}"   # shared working directory
-                samples_dir="${clusterdir_old}/${clusterdir}/${sampleset}"    # directory containing all samples.*.tsv files
-                copy_list_name="samples.tsv"                                  # subtype list used later for copying
-                aviti=0                                                       # legacy flag kept for compatibility
-
-                # ---- Exclusion settings ---------------------------------------------
-                # Load global and subtype-specific sample exclusions from fgcz.conf.
-                . <(
-                        grep -E '^(exclude_samples|exclude_samples_ia_h1|exclude_samples_ia_h3|exclude_samples_ia_mp|exclude_samples_ia_n1|exclude_samples_ia_n2)=' \
-                        "${clusterdir_old}/${clusterdir}/${sourcefiles_location}/config/fgcz.conf" \
-                        || true
+        ##########################
+                # Addsamples function refactored Version 2
+                ##########################
+                get_value_from_fgcz_conf() (
+                        # function with () instead of {} opens a subshel, this ensures that if we source fgcz.cong, the environment of where we call the function from is not changed
+                        # Call as:
+                        # excluded_samples=$(get_value_from_fgcz_conf "exclude_samples")
+                        # Returns: sample1,sample2
+                    local _variable_name="$1"
+                    source "${clusterdir_old}/${clusterdir}/${sourcefiles_location}/config/fgcz.conf"
+                    if [[ -v "${_variable_name}" ]]; then
+                        echo "${!_variable_name}" # the ! retruns the value of the name
+                        exit 0 # look up how to standard exit
+                    fi
+                    echo "ERROR: Variable '${_variable_name}' is not defined in fgcz.conf" >&2
+                    exit 1
                 )
+                filter_samples() {
+                    echo "filter_samples"
+                    #USAGE:
+                    #sort -u "${samples_dir}"/samples.*.tsv | filter_samples "${excluded_samples}" "${shared_workdir}/samples.tsv"
+                    local excluded_samples="$1"
+                    local output_file="$2"
 
-                influenza_subtypes_list=(IA_H1 IA_H3 IA_MP IA_N1 IA_N2)       # influenza subtype directories to prepare
-
-                # ---- Helper: filter a TSV stream by sample name ----------------------
-                # Removes rows whose sample name in column 1 appears in the provided
-                # comma-separated exclusion list.
-                filter_excluded_samples() {
-                        local excl="$1"
-                        awk -F '\t' -v excl="$excl" '
-                        BEGIN {
-                                n = split(excl, a, ",")
-                                for (i = 1; i <= n; i++) {
-                                        gsub(/^[ \t]+|[ \t]+$/, "", a[i])     # trim whitespace around sample names
-                                        if (a[i] != "")
-                                                drop[a[i]] = 1                # mark sample for exclusion
-                                }
-                        }
-                        !($1 in drop)                                         # keep only non-excluded sample rows
-                        '
+                    if [[ -n "${excluded_samples}" ]]; then
+                        local excluded_samples_pattern="${excluded_samples//,/|}"
+                        grep -vE "^(${excluded_samples_pattern})[[:space:]]" > "${output_file}"
+                    else
+                        cat > "${output_file}"
+                        
+                    fi
                 }
+                create_all_subtype_specific_filtered_samples_files() {
+                    # USAGE:
+                    # sort -u "${clusterdir_old}/${clusterdir}/${sampleset}"/samples.*.tsv | create_all_samples_files "samples.tsv"
+                    local _samples_filename="$1"
+                    local main_output_file="${clusterdir_old}/${clusterdir}/${working}/${_samples_filename}"
+                    local excluded_samples
+                    local excluded_samples_subtype
+                    local subtype_output_file
+                    local subtype
+                    
+                    # Apply global sample exclusions
+                    excluded_samples=$(get_value_from_fgcz_conf "exclude_samples")
+                    # filter_samples get the inputstream and writes the main output file
+                    filter_samples "${excluded_samples}" "${main_output_file}"
 
-                # ---- Helper: build one filtered samples file -------------------------
-                # Applies global exclusions first, then subtype-specific exclusions,
-                # sorts uniquely, and writes the result to the requested output file.
-                build_filtered_samples_file() {
-                        local output_file="$1"
-                        local subtype_exclude="$2"
-                        shift 2
+                    # Apply subtype-specific sample exclusions
+                    for subtype in "${virus_subtypes[@]}"; do
+                        excluded_samples_subtype=$(get_value_from_fgcz_conf "exclude_samples_${subtype,,}")
+                        subtype_output_file="${clusterdir_old}/${clusterdir}/${subtype}/${working}/${_samples_filename}"
+                        #here the input stream comes from "${main_output_file}" and filteres every subtype specific sample list "${excluded_samples_subtype}"
+                        filter_samples "${excluded_samples_subtype}" "${subtype_output_file}" < "${main_output_file}"
 
-                        cat "$@" \
-                                | filter_excluded_samples "${exclude_samples:-}" \
-                                | filter_excluded_samples "${subtype_exclude}" \
-                                | sort -u \
-                                > "${output_file}"
+                    done
                 }
-
-                # ---- Helper: collect the source samples.*.tsv files for a mode ------
-                # Populates the global array "mode_files".
-                collect_mode_files() {
-                        local mode="$1"
-                        mode_files=()
-
-                        case "$mode" in
-                                recent)
-                                        # Use the last and current month.
-                                        mapfile -t mode_files < <(
-                                                ls -1 "${samples_dir}"/samples."${lastmonth}"*.tsv \
-                                                      "${samples_dir}"/samples."${thismonth}"*.tsv 2>/dev/null \
-                                                | sort -u
-                                        )
-                                ;;
-                                year)
-                                        # Use all files for the selected year.
-                                        mapfile -t mode_files < <(
-                                                ls -1 "${samples_dir}"/samples."${year}"*.tsv 2>/dev/null
-                                        )
-                                ;;
-                                all)
-                                        # Use all files from influenza_startdate onward.
-                                        local startmonth="${influenza_startdate:0:6}"   # YYYYMM
-                                        mapfile -t mode_files < <(
-                                                ls -1 "${samples_dir}"/samples.*.tsv 2>/dev/null \
-                                                | awk -v start="${startmonth}" '
-                                                        match($0, /samples\.([0-9]{6})/, m) {
-                                                                if (m[1] >= start) print $0
-                                                        }
-                                                '
-                                        )
-                                ;;
-                        esac
-
-                        # Abort if no matching files were found.
-                        if (( ${#mode_files[@]} == 0 )); then
-                                echo "ERROR: no matching samples files found in ${samples_dir}" >&2
-                                exit 1
-                        fi
-                }
-
-                # ---- Helper: build subtype lists for one target filename ------------
-                # Example target names:
-                #   samples.recent.tsv
-                #   samples.tsv
-                write_subtype_lists() {
-                        local target_name="$1"
-                        shift
-
-                        local iva_subtype
-                        local exclude_var
-                        local subtype_exclude
-
-                        for iva_subtype in "${influenza_subtypes_list[@]}"; do
-                                exclude_var="exclude_samples_${iva_subtype,,}"          # e.g. IA_H1 -> exclude_samples_ia_h1
-                                subtype_exclude="${!exclude_var:-}"                     # read subtype-specific exclusion list
-
-                                build_filtered_samples_file \
-                                        "${clusterdir_old}/${clusterdir}/${iva_subtype}/${working}/${target_name}" \
-                                        "${subtype_exclude}" \
-                                        "$@"
-                        done
-                }
-
-                # ---- Helper: split a subtype list into Aviti vs pre-Aviti ----------
-                # Uses the current batch-name length heuristic from the original code.
-                split_aviti_lists() {
-                        local subtype_list_file="$1"
-                        local subtype_workdir="$2"
-
-                        mv "${subtype_workdir}/samples_aviti.tsv" \
-                           "${subtype_workdir}/samples_aviti.tsv.old" 2>/dev/null || true
-
-                        : > "${subtype_workdir}/samples_aviti.tsv"                    # fresh Aviti list
-                        : > "${subtype_workdir}/samples_pre-aviti.tsv"                # fresh pre-Aviti list
-
-                        while IFS=$'\t' read -r col1 col2 col3 col4; do
-                                if [ "${#col2}" -eq 19 ]; then
-                                        echo -e "${col1}\t${col2}\t${col3}\t${col4}" >> "${subtype_workdir}/samples_aviti.tsv"
-                                else
-                                        echo -e "${col1}\t${col2}\t${col3}\t${col4}" >> "${subtype_workdir}/samples_pre-aviti.tsv"
-                                fi
-                        done < "${subtype_list_file}"
-                }
-
-                # ---- Mode-specific sample lists -------------------------------------
                 case "$2" in
-                        --recent)
-                                copy_list_name="samples.recent.tsv"                    # subtype copy list for recent mode
-                                echo "syncing recent: ${lastmonth}, ${thismonth}"      # show selected months
+                    --recent)
+                        echo "Generating sample lists for months: ${lastmonth}, ${thismonth}"
+                        sort -u "${clusterdir_old}/${clusterdir}/${sampleset}"/samples.{${lastmonth},${thismonth}}*.tsv | create_all_subtype_specific_filtered_samples_files "samples.recent.tsv"
+                    ;;
 
-                                collect_mode_files recent                              # gather recent source files
+                    --all)
+                        # TODO: rename to --season once carillon.sh is adapted
+                        echo "Generating sample lists starting: ${virus_startdate}"
+                        for samples_file in "${clusterdir_old}/${clusterdir}/${sampleset}"/samples.[0-9]*.tsv; do
 
-                                # Build shared recent list.
-                                build_filtered_samples_file \
-                                        "${shared_workdir}/samples.recent.tsv" \
-                                        "" \
-                                        "${mode_files[@]}"
+                            filename=$(basename "${samples_file}")
+                            sample_date="${filename:8:8}"
 
-                                # Build subtype recent lists.
-                                write_subtype_lists "samples.recent.tsv" "${mode_files[@]}"
-                        ;;
-                        --year)
-                                copy_list_name="samples.recent.tsv"                    # subtype copy list for yearly mode
-                                echo "syncing year: ${year}"                           # show selected year
+                            if [[ "${sample_date}" -ge "${virus_startdate}" ]]; then
+                                cat "${samples_file}"
+                            fi
+                        done | sort -u | create_all_subtype_specific_filtered_samples_files "samples.recent.tsv"
+                    ;;
 
-                                collect_mode_files year                                # gather yearly source files
+                    --year)
+                        echo "Generating sample lists for year: ${year}"
+                        sort -u "${clusterdir_old}/${clusterdir}/${sampleset}"/samples.${year}*.tsv | create_all_subtype_specific_filtered_samples_files "samples.recent.tsv"
+                    ;;
 
-                                # Build shared yearly list.
-                                build_filtered_samples_file \
-                                        "${shared_workdir}/samples.recent.tsv" \
-                                        "" \
-                                        "${mode_files[@]}"
-
-                                # Build subtype yearly lists.
-                                write_subtype_lists "samples.recent.tsv" "${mode_files[@]}"
-                        ;;
-                        --all)
-                                copy_list_name="samples.recent.tsv"                    # keep copy scope limited to startdate onward
-                                echo "syncing all from ${influenza_startdate}"         # show selected start date
-
-                                collect_mode_files all                                 # gather files from influenza_startdate onward
-
-                                # Build the selected-range shared lists.
-                                build_filtered_samples_file \
-                                        "${shared_workdir}/samples.tsv" \
-                                        "" \
-                                        "${mode_files[@]}"
-
-                                build_filtered_samples_file \
-                                        "${shared_workdir}/samples.recent.tsv" \
-                                        "" \
-                                        "${mode_files[@]}"
-
-                                # Build subtype selected-range lists.
-                                write_subtype_lists "samples.recent.tsv" "${mode_files[@]}"
-                        ;;
-                        *)
-                                echo "Unkown parameter ${2}" > /dev/stderr             # reject unsupported mode
-                                exit 2
-                        ;;
+                    *)
+                        echo "ERROR: Unknown parameter ${2}" >&2
+                        exit 2
+                    ;;
                 esac
-
-                # ---- Canonical full sample lists ------------------------------------
-                # These are built from all available samples.*.tsv files, regardless of
-                # mode, because other parts of the workflow often expect them.
-                mapfile -t all_batch_files < <(
-                        ls -1 "${samples_dir}"/samples.*.tsv 2>/dev/null
-                )
-
-                if (( ${#all_batch_files[@]} == 0 )); then
-                        echo "ERROR: no samples.*.tsv files found in ${samples_dir}" >&2
-                        exit 1
-                fi
-
-                # Build shared full samples.tsv.
-                build_filtered_samples_file \
-                        "${shared_workdir}/samples.tsv" \
-                        "" \
-                        "${all_batch_files[@]}"
-
-                # Build subtype full samples.tsv files.
-                write_subtype_lists "samples.tsv" "${all_batch_files[@]}"
-
-                # ---- Prepare subtype output trees -----------------------------------
-                for iva_subtype in "${influenza_subtypes_list[@]}"; do
-                        subtype_workdir="${clusterdir_old}/${clusterdir}/${iva_subtype}/${working}"   # subtype working directory
-                        subtype_output_dir="${clusterdir_old}/${clusterdir}/${iva_subtype}/vpipe_output"   # subtype output root
-                        subtype_copy_list="${subtype_workdir}/${copy_list_name}"       # subtype-specific list controlling copy scope
-
-                        mkdir -p --mode=2770 "${subtype_output_dir}"                   # ensure subtype output root exists
-
-                        # Copy/link only the sample directories that survived filtering
-                        # for this subtype and for the selected mode.
-                        cut -f1 "${subtype_copy_list}" \
-                                | xargs -r -P 8 -I {} cp -vrf --link "${samples_dir}/{}" "${subtype_output_dir}/"
-
-                        # Split the subtype list used for copying into Aviti vs pre-Aviti.
-                        split_aviti_lists "${subtype_copy_list}" "${subtype_workdir}"
-                done
+                # removing section that creates samples.tsv becasue this samples.tsv file is not used in the automation
         ;;
         vpipe)
                 declare -A job
@@ -357,11 +214,11 @@ case "$1" in
 			job['seq']="$(sed "s/@TAG@/<${tag}>/g" ${clusterdir_old}/${clusterdir}/${working_vpipe}/vpipe_influenza_main.sbatch | sbatch --parsable ${hold} --job-name="iva_main-vpipe-<${tag}>-cons")"
                 fi
                 if [[ -n "${job['seq']}" ]]; then
-                        # schedule a gatherqa in each subvariant no mater what happens
-                        influenza_subtypes_list=(IA_H1 IA_H3 IA_N1 IA_N2)
+                        # schedule a gatherqa in each subtype no mater what happens
+                        subtypes_list=("${virus_subtypes[@]}")
                         
-                        for iva_subtype in "${influenza_subtypes_list[@]}"; do
-                                cd "${clusterdir_old}/${clusterdir}/${iva_subtype}/${working}/"
+                        for virus_subtype in "${subtypes_list[@]}"; do
+                                cd "${clusterdir_old}/${clusterdir}/${virus_subtype}/${working}/"
                                 job['seqqa']="$(sbatch --parsable  ${hold} --job-name="iva-qa-<${tag}>" --dependency="afterany:${job['seq']}" ${clusterdir_old}/${clusterdir}/${working_vpipe}/qa-launcher)"
                         done
                         
@@ -385,67 +242,6 @@ case "$1" in
         purgelogs)
                 find ${clusterdir_old}/${clusterdir}/${working}/cluster_logs/ -type f -mtime +28 -name '*.log' -print0 | xargs -0 rm --
         ;;
-        #depreciated function - remove in future
-        #scratch)
-        #        temp_scratch="${SCRATCH}/pangolin/temp"
-        #        olderthan=60
-        #        purge=0
-        #        loop=0
-        #        filter=
-        #        while [[ -n $2 ]]; do
-        #                case "$2" in
-        #                        --minutes-ago)
-        #                                if [[ ! "${3}" =~ ^[[:digit:]]+$ ]]; then
-        #                                        echo "parameter of ${2} must be a number of minutes (digits only), got <${3}> instead" > /dev/stderr
-        #                                        exit 2
-        #                                fi
-        #                                shift
-        #                                olderthan=$2
-        #                        ;;
-        #                        --loop)
-        #                                loop=1
-        #                        ;&
-        #                        --purge)
-        #                                purge=1
-        #                        ;;
-        #                        *)
-        #                                echo "Unkown parameter ${2}" > /dev/stderr
-        #                                exit 2
-        #                        ;;
-        #                esac
-        #                shift
-        #        done
-#
-        #        if (( purge )); then
-        #                echo "purging in ${temp_scratch}..."
-        #        else
-        #                echo "listing in ${temp_scratch}..."
-        #        fi
-#
-        #        count_all=0
-        #        count_old=0
-        #        while read s; do
-        #                (( ++count_all ))
-        #                if [[ -r "${clusterdir_old}/${clusterdir}/${working}/samples/${s}/upload_prepared.touch" &&  $(find "${clusterdir_old}/${clusterdir}/${working}/samples/${s}/upload_prepared.touch" '!' -newermt "${olderthan} minutes ago") ]]; then
-        #                        (( ++count_old ))
-        #                        if (( purge )); then
-        #                                rm -rvf  "${temp_scratch}/samples/${s}"
-        #                        else
-        #                                echo "${s}";
-        #                        fi
-        #                fi;
-        #        done < <((cd "${temp_scratch}/" && find samples/ -type f ${filter} ) | grep -oP '(?<=samples/)[^/]+/[^/]+(?=/)' | sort -u) | tee /dev/stderr | wc -l  2>&1
-        #        echo "Samples: ${count_old} old / ${count_all} total"
-#
-        #        if (( loop )); then
-        #                echo -e '\n\e[38;5;45;1mYou just keep on trying\e[0m\n\e[38;5;208;1mTill you run out of cake\e[0m'
-        #                if sleep "$(( 5 + olderthan))m"; then
-        #                        # loop if no breaks
-        #                        exec "${0}" scratch --minutes-ago "${olderthan}" --loop
-        #                fi
-        #                echo "I'm not even angry"
-        #        fi
-        #;;
         completion)
                 if [[ $2 =~ ^([[:digit:]]+)$ ]]; then
                         gawk '$0~/^\[.*\]$/{date=$0};$0~/^[[:digit:]]+ of [[:digit:]]+ steps \([[:digit:].]+%\) done$/{print $0 "\t" date}' "${clusterdir_old}/${clusterdir}/${working}/slurm-${2}.out"
@@ -481,8 +277,8 @@ case "$1" in
                                         shrtrecent="-r ${year}"
                                 ;;
 				--all)
-                                        recent="--recent=${influenza_startdate}"
-                                        shrtrecent="-r ${influenza_startdate}"
+                                        recent="--recent=${virus_startdate}"
+                                        shrtrecent="-r ${virus_startdate}"
                                 ;;
                                 --custom)
                                         customdate="20250501"
@@ -509,7 +305,29 @@ case "$1" in
 			echo "Skipping  fgcz / skipping batman.sh sortsamples as per configuration."
 		fi
 		(( fail == 0 )) &&  touch ${sortsamples_statusdir}/sortsamples_success || touch ${sortsamples_statusdir}/sortsamples_fail
-	;;
+
+                original_directory=$(pwd) 
+                for subtype in "${virus_subtypes[@]}"; do
+                    echo "Sortsamples linking vpipe input files to $subtype vpipe_input directory"
+                #Local and readonly can only be applied inside bash functions, however, this is a branch of a case statement
+                    source_directory="${clusterdir_old}/${clusterdir}/${sampleset}"
+                    destination_directory="${clusterdir_old}/${clusterdir}/${subtype}/${sampleset}"
+
+                    cd "$source_directory"
+
+                    echo "Source directory:      ${source_directory}"
+                    echo "Destination directory: ${destination_directory}"
+
+                    # Create directory structure
+                    # cd "$source_directory" - das verändert den kontext, sollte man nicht machen sonst wird das nächste in dem dir ausgführt
+                    # create directory including all missing parent directories
+                    find . -type d -exec mkdir -p ${destination_directory}/{} \;
+                
+                    # Symlink all files -s: symlink -f: foce overwirites existing symlinks (without -f ln -s would fail if the link already exists)
+                    find . -type f -exec ln -sf ${source_directory}/{} ${destination_directory}/{} \;
+                done 
+                cd ${original_directory}
+        ;;
         scanmissingsamples)
                 sample_list=$2
                 # load exclusion lists from fgcz.conf if present
