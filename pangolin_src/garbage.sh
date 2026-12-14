@@ -92,19 +92,19 @@ for sample in "${samples_from_batch[@]}"; do
 
 done
 
-
-path_to_samples_tsv="${clusterdir_old}/${clusterdir}/${variant}/${working}/samples.tsv"
-backup_samples_tsv="${garbage_dir}/${batch}_backup_samples.tsv"
-
-if [[ ! -f "${path_to_samples_tsv}" ]]; then
-  echo "ERROR: File ${path_to_samples_tsv} not found!" >&2
-  exit 1
-fi
-
-echo "claining sample.tsv file: path_to_samples_tsv=${path_to_samples_tsv} "
-
-mv "${path_to_samples_tsv}" "${backup_samples_tsv}"
-awk -v batch="$batch" -F'\t' '$2 != batch' "${backup_samples_tsv}" > "${path_to_samples_tsv}"
+# 20261214 - samples.tsv file is nolonger produced as not used in the automation
+#path_to_samples_tsv="${clusterdir_old}/${clusterdir}/${variant}/${working}/samples.tsv"
+#backup_samples_tsv="${garbage_dir}/${batch}_backup_samples.tsv"
+#
+#if [[ ! -f "${path_to_samples_tsv}" ]]; then
+#  echo "ERROR: File ${path_to_samples_tsv} not found!" >&2
+#  exit 1
+#fi
+#
+#echo "claining sample.tsv file: path_to_samples_tsv=${path_to_samples_tsv} "
+#
+#mv "${path_to_samples_tsv}" "${backup_samples_tsv}"
+#awk -v batch="$batch" -F'\t' '$2 != batch' "${backup_samples_tsv}" > "${path_to_samples_tsv}"
 
 path_to_recent_samples_tsv="${clusterdir_old}/${clusterdir}/${variant}/${working}/samples.recent.tsv"
 backup_recent_samples_tsv="${garbage_dir}/${batch}_backup_samples.recent.tsv"

@@ -4,14 +4,14 @@ set -euo pipefail
 
 # List of batches
 readonly BATCHES=(
-    "20260320_o41461"
+    "20261211_2621528816"
 )
 
 # Variants to run
 readonly VARIANTS=("RSVA" "RSVB")
 
 # Log file
-logfile="20260409_garbage_batches.log"
+logfile="20261214_garbage_batches.log"
 
 echo "==== Starting batch run $(date '+%Y-%m-%d %H:%M:%S') ====" >> "$logfile"
 
