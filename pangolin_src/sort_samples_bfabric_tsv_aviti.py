@@ -22,7 +22,7 @@ def bar(v, m=128):
 
 # column in dataset.tsv under which we need to look for plates
 plate_column = 'Tube [Characteristic]' # 'Platename [Characteristic]'
-lib_column = 'LibraryPrepKit' #'Description [Characteristic]'  # e.g.: "RSV-B"
+lib_columns = ['LibraryPrepKit [Characteristic]','LibraryPrepKit'] #The order defines the priority if both columns exist.
 
 # parse command line
 argparser = argparse.ArgumentParser(description="Fetch metadata from bfabric relying on the built-in metadata.tsv")
@@ -396,7 +396,7 @@ for srch in glob.glob(os.path.join(basedir,download,projects,'*')):
 			# NOTE for this skip to work, all recplicate of an order must be in the fuselist, otherwise merge can be accidentally missed if the replicate span across a month border
 	# not skipped, advertise libkit forcing
 	if (prj, order) in libkitoverride:
-		print(name, f"\x1b[32;1mforcing {lib_column} of {order} {name} as {libkitoverride[(prj, order)]}\x1b[0m")
+		print(name, f"\x1b[32;1mforcing lib kit of {order} {name} as {libkitoverride[(prj, order)]}\x1b[0m")
 	# parse information about reads
 	lane={}
 	if "aviti" in srch.lower():
@@ -491,6 +491,7 @@ for srch in glob.glob(os.path.join(basedir,download,projects,'*')):
 		tfc=csv.DictReader(tf, dialect='excel-tab')
 		r = next(tfc)
 		# check proto
+		lib_column = next((col for col in lib_columns if col in r),None)
 		if lib_column not in r:
 			print(name, f"\u001b[33;1mwarning, missing {lib_column} in <{t}>\u001b[0m")
 		# check plates
@@ -793,6 +794,7 @@ for b in batches:
 			# tsv line
 			if ('appendto' not in batches[b]) or (batsamname not in batches[order]['samples']):
 				tf = [samname, batch, rlen]
+				lib_column = next((col for col in lib_columns if col in r),None)
 				library = forcelibkit if forcelibkit else r.get(lib_column, None)
 				# HACK parse ASCII
 				if library == "None":
