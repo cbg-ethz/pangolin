@@ -4,15 +4,15 @@ set -euo pipefail
 
 # List of batches
 readonly BATCHES=(
-    "20260325_2531482360"
+    "20261211_2621528816"
 )
 
 # Variants to run
-#readonly VARIANTS=("IA_H1" "IA_H3" "IA_MP" "IA_N1" "IA_N2")
-readonly VARIANTS=("IA_N1")
+readonly VARIANTS=("IA_H1" "IA_H3" "IA_MP" "IA_N1" "IA_N2")
+#readonly VARIANTS=("IA_N1")
 
 # Log file
-logfile="20260409_garbage_batches_IA_N1.log"
+logfile="20261214_garbage_batches.log"
 
 echo "BATCHES: ${BATCHES}" >> "$logfile"
 echo "VARIANTS: ${VARIANTS}" >> "$logfile"
